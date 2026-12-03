@@ -280,3 +280,14 @@ footer { background: #eaf1fa !important; border-top: 1px solid var(--line); }
 
 #plan-actions .rph-subscription-plans { width: 100%; flex: 0 0 100%; }
 .rph-subscription-plans .rph-card { border-top: 3px solid var(--green); }
+
+#investment-review #investment-payment {
+  margin-bottom: 16px;
+}
+
+#investment-review #change-selection {
+  display: inline-block;
+  margin-top: 8px;
+  margin-inline-end: 12px;
+  margin-bottom: 10px;
+}
