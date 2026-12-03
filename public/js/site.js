@@ -31,6 +31,8 @@ async function readListingPhotos(files) {
  }));
 }
 const listingIcons={
+ previous:'m15 5-7 7 7 7',
+ next:'m9 5 7 7-7 7',
  share:'M12 16V3m-5 5 5-5 5 5M5 13v7h14v-7',
  location:'M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0ZM15 10a3 3 0 1 0-6 0 3 3 0 0 0 6 0Z',
  like:'M20.8 4.6a5.5 5.5 0 0 0-7.8 0l-1 1-1-1a5.5 5.5 0 0 0-7.8 7.8l8.8 8.4 8.8-8.4a5.5 5.5 0 0 0 0-7.8Z',
@@ -61,7 +63,8 @@ function propertyGallery(p,onOpen){
   const draw=()=>{img.src=new URL(photos[index],location.origin+'/').href;img.alt=p.title+' — photo '+(index+1);logo.hidden=p.watermarked?.includes(photos[index])===true;position.textContent=(index+1)+' / '+photos.length};
   const move=step=>{index=(index+step+photos.length)%photos.length;draw()};
   if(photos.length>1){
-   const prev=listingButton('‹',()=>move(-1),'rph-photo-arrow previous'),next=listingButton('›',()=>move(1),'rph-photo-arrow next');
+   const prev=listingButton('',()=>move(-1),'rph-photo-arrow previous'),next=listingButton('',()=>move(1),'rph-photo-arrow next');
+   prev.append(listingIcon('previous'));next.append(listingIcon('next'));
    prev.setAttribute('aria-label','Previous photo');next.setAttribute('aria-label','Next photo');frame.append(prev,next,position);
   }
   let touch,suppressUntil=0;
@@ -108,7 +111,7 @@ function renderPropertyCards(target,rows,detail=false){
   }
   const status=el('span',p.status,'rph-tag');if(p.status==='Sold')status.classList.add('rph-sold');
   const place=el('p',undefined,'rph-listing-meta');place.append(listingIcon('location'),document.createTextNode(p.location));
-  const heading=el(detail?'h1':'h2');heading.append(detail?document.createTextNode(p.title):link(p.title,url,''));
+  const heading=el(detail?'h1':'h2');heading.append(detail?document.createTextNode(p.title):link(p.title,url,'rph-property-title'));
   card.append(propertyGallery(p,countView),status,heading,place,el('h3',cash(p.price)),metrics);
   if(p.created&&Number.isFinite(Date.parse(p.created))){
    const time=el('time','Posted '+new Intl.DateTimeFormat('en-NG',{dateStyle:'medium',timeStyle:'short',timeZone:'Africa/Lagos'}).format(new Date(p.created)));
