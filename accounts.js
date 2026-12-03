@@ -102,7 +102,7 @@ export function mountAccounts(app,db,h){
  app.post('/api/agent/subscribe',json,async(req,res)=>{
   limit(req,'subscribe',10);
   const u=req.account,b=data(req),plan=plans.find(item=>item.id===b.plan),months=Number(b.months);
-  if(u.role==='staff'||!plan||![1,2,3].includes(months))fail('Choose a listing plan and subscription length.');
+  if(u.role==='staff'||!plan||!Number.isInteger(months)||months<1||months>12)fail('Choose a listing plan and a duration of 1 to 12 months.');
   if(!plan.price||!process.env.FLW_SECRET_KEY)fail('This plan is not available for checkout.',503);
   if(premium(u)&&(plan.limit??Infinity)<(quota(u)??Infinity))fail('Choose your current plan or a higher plan while Premium is active.');
   const amount=plan.price*months;

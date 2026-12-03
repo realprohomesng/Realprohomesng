@@ -27,7 +27,7 @@ if(a.role==='staff'){
   if(p.id==='starter')card.append(el('p',a.premium?'Free plan':'Current plan'));
   if(p.price){
    const duration=el('select'),label=el('label','Duration'),total=el('p');
-   for(const n of [1,2,3]){
+   for(let n=1;n<=12;n++){
     const option=el('option',n+' '+(n===1?'month':'months'));
     option.value=n;
     duration.append(option);
