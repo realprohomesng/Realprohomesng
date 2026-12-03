@@ -277,3 +277,6 @@ footer { background: #eaf1fa !important; border-top: 1px solid var(--line); }
     object-position: center;
   }
 }
+
+#plan-actions .rph-subscription-plans { width: 100%; flex: 0 0 100%; }
+.rph-subscription-plans .rph-card { border-top: 3px solid var(--green); }

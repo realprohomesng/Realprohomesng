@@ -120,11 +120,23 @@ function renderPropertyCards(target,rows,detail=false){
    time.dateTime=new Date(p.created).toISOString();card.append(time);
   }
   if(p.description){
+   card.append(el('h3','Advert description'));
+   const description=el('p',p.description,'rph-property-description');
+   card.append(description);
    if(p.description.length>150){
-    const fold=el('details',undefined,'rph-property-description'),excerpt=el('p',p.description.slice(0,150).trim()+'…');
-    fold.append(el('summary','Read more'),el('p',p.description));fold.ontoggle=()=>{excerpt.hidden=fold.open;fold.firstChild.textContent=fold.open?'Read less':'Read more'};
-    card.append(excerpt,fold);
-   }else card.append(el('p',p.description,'rph-property-description'));
+    const short=p.description.slice(0,150).trim()+'…';
+    description.textContent=short;
+    let expanded=false;
+    const toggle=listingButton('Read more',()=>{
+     expanded=!expanded;
+     description.textContent=expanded?p.description:short;
+     toggle.textContent=expanded?'Read less':'Read more';
+     toggle.setAttribute('aria-expanded',String(expanded));
+     if(!expanded)toggle.focus();
+    });
+    toggle.setAttribute('aria-expanded','false');
+    card.append(toggle);
+   }
   }
   const actions=el('div',undefined,'rph-property-actions'),phone=p.whatsapp||'2348149113567';
   const whatsapp=link('WhatsApp','https://wa.me/'+phone+'?text='+encodeURIComponent('Hello, I would like to enquire about '+p.title+'. '+url),'rph-button rph-whatsapp');

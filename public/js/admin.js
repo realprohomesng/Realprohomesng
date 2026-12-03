@@ -40,8 +40,11 @@ function renderPartners(){
  table('partner-accounts',['Name','Email','Account type','Registered','Plan / approval','Account status','Actions'],visible.map(p=>{
   const actions=el('div');actions.style.display='flex';actions.style.flexWrap='wrap';actions.style.gap='8px';
   if(p.role==='staff')actions.append(btn(p.approved?'Revoke approval':'Approve staff',async()=>{await api('admin/account',{id:p.id,approved:!p.approved});await refresh()}));
+  if(p.role!=='staff')actions.append(btn(p.gold?'Deactivate Gold':'Activate Gold',async()=>{
+   await api('admin/account/gold',{id:p.id,gold:!p.gold});await refresh();
+  }));
   actions.append(btn(p.suspended?'Unsuspend account':'Suspend account',async()=>{if(!confirm(`${p.suspended?'Restore access for':'Suspend access for'} ${p.name}?`))return;await api('admin/account/suspension',{id:p.id,suspended:!p.suspended});await refresh();showMessage(notice,p.suspended?'Account unsuspended.':'Account suspended.')}));
-  return [p.name,p.email,roleLabels[p.role]||p.role,p.created?new Date(p.created).toLocaleDateString('en-NG'):'—',p.role==='staff'?(p.approved?'Approved':'Pending approval'):(p.unlimited?'Premium':'Free'),el('span',p.suspended?'Suspended':'Active',p.suspended?'rph-error':'rph-tag'),actions];
+  return [p.name,p.email,roleLabels[p.role]||p.role,p.created?new Date(p.created).toLocaleDateString('en-NG'):'—',p.role==='staff'?(p.approved?'Approved':'Pending approval'):(p.gold?'Premium Gold':p.premium?'Premium':'Starter'),el('span',p.suspended?'Suspended':'Active',p.suspended?'rph-error':'rph-tag'),actions];
  }));
 }
 for(const id of ['partner-search','partner-role-filter','partner-status-filter'])document.getElementById(id).addEventListener(id==='partner-search'?'input':'change',renderPartners);

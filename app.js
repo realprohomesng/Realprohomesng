@@ -86,7 +86,7 @@ app.use('/api', (req, res, next) => {
  const publicProperty=({viewDay,dayViews,premiumUntil,...p})=>{
   const configured=String(process.env.COMPANY_WHATSAPP_NUMBER||'').trim().replace(/^\+/,'');
   const whatsapp=/^[1-9][0-9]{7,14}$/.test(configured)?configured:'2348149113567';
-  return {...p,whatsapp,watermarked:(p.images||[p.image]).filter(url=>typeof url==='string'&&/l_realprohomesng:watermarks:company-white-v[12]/.test(url)),todayViews:viewDay===lagosDay()?dayViews:0,premium:Date.parse(premiumUntil)>Date.now()};
+  return {...p,whatsapp,watermarked:(p.images||[p.image]).filter(url=>typeof url==='string'&&/l_realprohomesng:watermarks:company-white-v[12]/.test(url)),todayViews:viewDay===lagosDay()?dayViews:0,premium:p.gold===true||Date.parse(premiumUntil)>Date.now()};
  };
  app.get('/api/property/:id',async(req,res)=>{
   const p=await properties.findOne({_id:clean(req.params.id)});
@@ -117,7 +117,11 @@ app.use('/api', (req, res, next) => {
   const pageSize=9,total=await properties.countDocuments({});
   const totalPages=Math.max(1,Math.ceil(total/pageSize)),requested=Number(req.query.page);
   const page=Math.min(totalPages,Number.isSafeInteger(requested)&&requested>0?requested:1);
-  const items=(await properties.find({}).sort({created:-1,_id:-1}).skip((page-1)*pageSize).limit(pageSize).toArray()).map(record).map(publicProperty);
+  const items=(await properties.aggregate([
+   {$set:{listingPriority:{$cond:[{$eq:['$gold',true]},39,{$cond:[{$gt:['$premiumUntil',now()]},{$ifNull:['$visibility',1]},1]}]}}},
+   {$sort:{listingPriority:-1,created:-1,_id:-1}},
+   {$skip:(page-1)*pageSize},{$limit:pageSize},{$unset:'listingPriority'}
+  ]).toArray()).map(record).map(publicProperty);
   res.json({items,page,pageSize,total,totalPages});
  });
  async function notifySignup(signup){

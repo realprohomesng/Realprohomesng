@@ -29,6 +29,12 @@ class Collection{
  async findOne(q,opts){const row=[...this.rows.values()].find(x=>this.matches(x,q));if(!row)return null;if(opts?.projection)return {purpose:row.purpose,amount:row.amount,status:row.status};return {...row}}
  async insertOne(row){if(this.rows.has(row._id))throw Object.assign(Error('duplicate'),{code:11000});this.rows.set(row._id,{...row})}
  async updateOne(q,change){const row=[...this.rows.values()].find(x=>this.matches(x,q));if(!row)return {matchedCount:0,modifiedCount:0};Object.assign(row,change.$set);for(const k of Object.keys(change.$unset||{}))delete row[k];for(const [k,v] of Object.entries(change.$max||{}))if(!row[k]||row[k]<v)row[k]=v;return {matchedCount:1,modifiedCount:1}}
+ aggregate(pipeline){
+  const timestamp=pipeline[0].$set.listingPriority.$cond[2].$cond[0].$gt[1];
+  const priority=row=>row.gold?39:row.premiumUntil>timestamp?row.visibility??1:1;
+  const rows=[...this.rows.values()].sort((a,b)=>priority(b)-priority(a)||String(b.created).localeCompare(a.created)||String(b._id).localeCompare(a._id));
+  return {async toArray(){return rows.slice(pipeline[2].$skip,pipeline[2].$skip+pipeline[3].$limit)}};
+ }
  async updateMany(q,change){for(const row of this.rows.values())if(this.matches(row,q))await this.updateOne({_id:row._id},change)}
  async findOneAndUpdate(q,change){
   const row=await this.findOne(q);
@@ -107,7 +113,7 @@ test('Express API preserves publishing, inquiries and invoice workflow',async t=
  assert.equal((await api('agent/dashboard'))[1].properties.length,2);
  assert.equal((await api('properties'))[1].find(p=>p.id===one.id).ownerId,undefined);
  assert.equal((await api('agent/property',{...payload,id:one.id,photo:undefined,status:'Sold'}))[0],200);
- assert.equal((await api('agent/subscribe',{plan:'20',months:2}))[0],503);
+ assert.equal((await api('agent/subscribe',{plan:'30',months:2}))[0],503);
  assert.equal((await register('other@example.com','landlord'))[0],200);
  assert.equal((await api('agent/dashboard'))[1].properties.length,0);
  assert.equal((await api('agent/property',{...payload,id:one.id}))[0],404);
@@ -116,13 +122,13 @@ test('Express API preserves publishing, inquiries and invoice workflow',async t=
  assert.equal((await api('agent/property',{id:one.id},'DELETE'))[0],200);
  assert.equal((await api('agent/property',payload))[0],200);
  process.env.FLW_SECRET_KEY='test-only';
- assert.equal((await api('agent/subscribe',{plan:'20',months:2}))[0],200);assert.equal(checkout.amount,19996);
+ assert.equal((await api('agent/subscribe',{plan:'30',months:2}))[0],200);assert.equal(checkout.amount,39996);
  assert.equal((await api('agent/check-subscription',{id:checkout.tx_ref}))[1].status,'pending');
  verified=true;assert.equal((await api('agent/check-subscription',{id:checkout.tx_ref}))[1].status,'paid');
  const until=(await api('agent/dashboard'))[1].account.premiumUntil;
  assert.equal((await api('agent/check-subscription',{id:checkout.tx_ref}))[1].status,'paid');assert.equal((await api('agent/dashboard'))[1].account.premiumUntil,until);
  assert.equal((await api('agent/property',payload))[0],200);
- assert.equal((await api('agent/dashboard'))[1].account.limit,20);
+ assert.equal((await api('agent/dashboard'))[1].account.limit,30);
  await db.collection('accounts').updateOne({_id:'partner@example.com'},{$set:{premiumUntil:new Date(Date.now()-1000).toISOString()}});
  assert.equal((await api('agent/property',payload))[0],403);
  assert.equal((await register('staff@example.com','staff'))[0],200);

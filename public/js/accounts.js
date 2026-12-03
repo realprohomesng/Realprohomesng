@@ -16,21 +16,36 @@ if(a.role==='staff'){
  desc.textContent=a.approved?'Unlimited property listings are included.':'Your company administrator must approve your account before you can publish.';
 }else{
  title.textContent=a.premium?'Premium listing subscription':'Subscribe to Premium listings';
- desc.textContent=a.premium?'Active through '+new Date(a.premiumUntil).toLocaleDateString('en-NG',{timeZone:'Africa/Lagos'})+'.':'The free plan includes two listings.';
- const plan=el('select'),duration=el('select'),total=el('p');
- const planLabel=el('label','Listing plan '),durationLabel=el('label','Duration ');
+ desc.textContent=a.gold?'Premium Gold is active.':a.premium?'Active through '+new Date(a.premiumUntil).toLocaleDateString('en-NG',{timeZone:'Africa/Lagos'})+'.':'The free plan includes two listings.';
+ const cards=el('div',undefined,'rph-grid rph-subscription-plans');
  for(const p of premium.plans){
-  const option=el('option',(p.limit===null?'Unlimited':p.limit+' ads')+' · '+(p.price?cash(p.price)+' / month':'Contact us for pricing'));
-  option.value=p.id;
-  option.disabled=!p.price||(a.premium&&(p.limit??Infinity)<(a.limit??Infinity));
-  plan.append(option);
+  const card=el('article',undefined,'rph-card rph-form');
+  const price=p.id==='starter'?'Free':p.price?cash(p.price)+' / month':'Representative activation';
+  card.append(el('h3',p.name),el('p',price),el('p',p.limit===null?'Unlimited listings':p.limit+' listings'),
+   el('p',p.visibility===null?'Unlimited visibility':p.visibility===1?'Standard visibility':'×'+p.visibility+' visibility'));
+  if(p.id==='gold')card.append(link('Contact our team','contact.html'));
+  if(p.id==='starter')card.append(el('p',a.premium?'Free plan':'Current plan'));
+  if(p.price){
+   const duration=el('select'),label=el('label','Duration'),total=el('p');
+   for(const n of [1,2,3]){
+    const option=el('option',n+' '+(n===1?'month':'months'));
+    option.value=n;
+    duration.append(option);
+   }
+   label.append(duration);
+   const updateTotal=()=>{total.textContent='Total '+cash(p.price*Number(duration.value))};
+   duration.onchange=updateTotal;
+   updateTotal();
+   const checkout=button('Checkout to Payment',async()=>{
+    const result=await api('agent/subscribe',{plan:p.id,months:Number(duration.value)});
+    location.assign(result.link);
+   });
+   checkout.disabled=!premium.configured||(a.premium&&(p.limit??Infinity)<(a.limit??Infinity));
+   card.append(label,total,checkout);
+  }
+  cards.append(card);
  }
- for(const n of [1,2,3]){const option=el('option',n+' '+(n===1?'month':'months'));option.value=n;duration.append(option)}
- planLabel.append(plan);durationLabel.append(duration);
- const checkout=button('Continue to payment',async()=>{const r=await api('agent/subscribe',{plan:plan.value,months:Number(duration.value)});location.href=r.link});
- const updateTotal=()=>{const selected=premium.plans.find(p=>p.id===plan.value&&!plan.selectedOptions[0]?.disabled);total.textContent=selected?'Total '+cash(selected.price*Number(duration.value)):'Choose a plan with a published price.';checkout.disabled=!selected||!premium.configured};
- plan.onchange=duration.onchange=updateTotal;
- actions.append(planLabel,durationLabel,total,checkout);
+ actions.append(cards);
  if(!premium.configured)actions.append(el('p','Online checkout is currently unavailable.'));
  if(premium.pending?.link)actions.append(link('Resume checkout',premium.pending.link));
  if(premium.pending)actions.append(button('Check payment',()=>check(premium.pending.id)));

@@ -8,12 +8,19 @@ export function mountAccounts(app,db,h){
  const {json,photoJson,data,clean,email,money,now,fail,limit,base,secure,uploadPhotos,removePhotos,flw,record,resetEmail}=h;
  const users=db.collection('accounts'),properties=db.collection('properties'),payments=db.collection('subscriptions');
  const sessions=new Map(),cookieOptions={httpOnly:true,sameSite:'lax',secure,path:'/'};
- const unlimitedPrice=Number(process.env.PREMIUM_UNLIMITED_PRICE_NGN);
- const plans=[{id:'20',limit:20,price:9998},{id:'50',limit:50,price:19998},{id:'100',limit:100,price:38000},{id:'200',limit:200,price:75000},{id:'unlimited',limit:null,price:money(unlimitedPrice)?unlimitedPrice:null}];
- const premium=u=>u.role!=='staff'&&Date.parse(u.premiumUntil)>Date.now();
+ const plans=[
+  {id:'starter',name:'Starter',limit:2,price:0,visibility:1},
+  {id:'30',name:'Go Premium',limit:30,price:9998,visibility:5},
+  {id:'50',name:'Premium Plus',limit:50,price:19998,visibility:12},
+  {id:'100',name:'Premium Pro',limit:100,price:38998,visibility:25},
+  {id:'200',name:'Premium Diamond',limit:200,price:75000,visibility:38},
+  {id:'gold',name:'Premium Gold',limit:null,price:null,visibility:null}
+ ];
+ const visibility=u=>u.gold?39:premium(u)?plans.find(plan=>plan.limit===u.premiumLimit)?.visibility??5:1;
+ const premium=u=>u.role!=='staff'&&(u.gold===true||Date.parse(u.premiumUntil)>Date.now());
  const active=u=>u.role==='staff'?u.approved===true:premium(u);
- const quota=u=>u.role==='staff'?(active(u)?null:0):premium(u)?u.premiumLimit??null:2;
- const info=u=>({id:u._id,name:u.name,email:u._id,role:u.role,approved:u.approved,suspended:u.suspended===true,created:u.created||null,premiumUntil:u.premiumUntil||null,premium:premium(u),unlimited:quota(u)===null,limit:quota(u)});
+ const quota=u=>u.role==='staff'?(active(u)?null:0):u.gold?null:premium(u)?u.premiumLimit??null:2;
+ const info=u=>({id:u._id,name:u.name,email:u._id,role:u.role,approved:u.approved,suspended:u.suspended===true,created:u.created||null,premiumUntil:u.premiumUntil||null,premium:premium(u),gold:u.gold===true,unlimited:quota(u)===null,limit:quota(u)});
  const checkSuspended=u=>{if(u.suspended===true)fail('Your account has been suspended. Contact RealProHomesNG for assistance.',403)};
  const sessionToken=req=>(req.headers.cookie||'').match(/(?:^|;\s*)rph_agent=([a-f0-9]{64})(?:;|$)/)?.[1];
  function signIn(u,res){const t=randomBytes(32).toString('hex');sessions.set(t,{id:u._id,version:u.passwordVersion||null,expires:Date.now()+8*3600000});res.cookie('rph_agent',t,{...cookieOptions,maxAge:8*3600000}).json({account:info(u)})}
@@ -87,7 +94,7 @@ export function mountAccounts(app,db,h){
    checkSuspended(u);
    if(u.role==='staff'&&!active(u))fail('Awaiting administrator approval',403);
    if(previous){const result=await properties.updateOne({_id:id,ownerId,updated:previous.updated??{$exists:false}},{$set:fields});if(!result.matchedCount)fail('Listing changed. Refresh and try again.',409)}
-   else{if(quota(u)!==null&&await properties.countDocuments({ownerId})>=quota(u))fail('You have reached your listing limit. Choose a higher plan to publish more.',403);await properties.insertOne({_id:id,ownerId,...fields,premiumUntil:premium(u)?u.premiumUntil:null,created:now()})}
+   else{if(quota(u)!==null&&await properties.countDocuments({ownerId})>=quota(u))fail('You have reached your listing limit. Choose a higher plan to publish more.',403);await properties.insertOne({_id:id,ownerId,...fields,premiumUntil:premium(u)?u.premiumUntil:null,gold:u.gold===true,visibility:visibility(u),created:now()})}
   })}catch(e){if(uploaded)await removePhotos(uploaded);throw e}
   if(uploaded)await removePhotos(previous);res.json({ok:true,id});
  });
@@ -99,7 +106,7 @@ export function mountAccounts(app,db,h){
   if(!plan.price||!process.env.FLW_SECRET_KEY)fail('This plan is not available for checkout.',503);
   if(premium(u)&&(plan.limit??Infinity)<(quota(u)??Infinity))fail('Choose your current plan or a higher plan while Premium is active.');
   const amount=plan.price*months;
-  const pending=(await payments.find({ownerId:u._id,plan:plan.id,months,status:'pending'}).sort({created:-1}).limit(1).toArray())[0];
+  const pending=(await payments.find({ownerId:u._id,plan:plan.id,months,amount,status:'pending'}).sort({created:-1}).limit(1).toArray())[0];
   if(pending?.link&&Date.parse(pending.created)>Date.now()-DAY)return res.json({link:pending.link});
   const id='RPH-PREMIUM-'+randomUUID();
   await payments.insertOne({_id:id,ownerId:u._id,amount,plan:plan.id,months,limit:plan.limit,status:'pending',created:now()});
@@ -134,13 +141,24 @@ export function mountAccounts(app,db,h){
    }else end.setTime(+end+paid.days*DAY);
    const premiumUntil=paid.expires||end.toISOString();
    if(Date.parse(premiumUntil)<=Date.now())fail('This subscription has expired.',409);
-   await properties.updateMany({ownerId:u._id,premiumUntil:{$gt:now()}},{$set:{premiumUntil}});
+   await properties.updateMany({ownerId:u._id},{$set:{premiumUntil,visibility:plans.find(plan=>plan.limit===paidLimit)?.visibility??5}});
    await users.updateOne({_id:u._id},{$set:{premiumUntil,premiumLimit:paidLimit,appliedPremiumPayments:[...applied,id]}});
   });res.json({status:'paid'});
  });
  // Only the existing administrator can approve staff. Public registrations never grant staff privileges automatically.
  app.get('/api/admin/accounts',async(req,res)=>{res.json((await users.find({}).sort({created:-1}).toArray()).map(info))});
  app.post('/api/admin/account',json,async(req,res)=>{const b=data(req);if(typeof b.approved!=='boolean')fail('Choose an approval status');const r=await users.updateOne({_id:clean(b.id),role:'staff'},{$set:{approved:b.approved}});if(!r.matchedCount)fail('Staff account not found',404);res.json({ok:true})});
+ app.post('/api/admin/account/gold',json,async(req,res)=>{
+  const b=data(req),id=clean(b.id);
+  if(typeof b.gold!=='boolean')fail('Choose an activation status.');
+  const account=await users.findOne({_id:id});
+  if(!account||account.role==='staff')fail('Partner account not found.',404);
+  await locked(id,async u=>{
+   await users.updateOne({_id:id},{$set:{gold:b.gold}});
+   await properties.updateMany({ownerId:id},{$set:{gold:b.gold,visibility:visibility({...u,gold:b.gold}),premiumUntil:u.premiumUntil||null}});
+  });
+  res.json({ok:true});
+ });
  app.post('/api/admin/account/suspension',json,async(req,res)=>{
   const b=data(req),id=clean(b.id).toLowerCase();if(!id||typeof b.suspended!=='boolean')fail('Choose a valid account and suspension status');
   const result=await users.updateOne({_id:id},{$set:{suspended:b.suspended,suspensionUpdated:now()},...(b.suspended?{$unset:{resetTokenHash:'',resetExpiresAt:'',resetRequestedAt:''}}:{})});if(!result.matchedCount)fail('Account not found',404);
