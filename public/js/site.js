@@ -31,6 +31,7 @@ async function readListingPhotos(files) {
  }));
 }
 const listingIcons={
+ close:'M6 6l12 12M18 6 6 18',
  previous:'m15 5-7 7 7 7',
  next:'m9 5 7 7-7 7',
  share:'M12 16V3m-5 5 5-5 5 5M5 13v7h14v-7',
@@ -81,7 +82,8 @@ function propertyGallery(p,onOpen){
     if(Date.now()<suppressUntil)return;
     onOpen();
     if(!photoDialog){photoDialog=el('dialog',undefined,'rph-photo-dialog');document.body.append(photoDialog)}
-    const expanded=viewer(true),close=listingButton('×',()=>photoDialog.close(),'rph-photo-close');
+    const expanded=viewer(true),close=listingButton('',()=>photoDialog.close(),'rph-photo-close');
+    close.append(listingIcon('close'));
     close.setAttribute('aria-label','Close gallery');photoDialog.setAttribute('aria-label',p.title+' photo gallery');
     photoDialog.replaceChildren(expanded.frame,close);
     photoDialog.onkeydown=event=>{if(['ArrowLeft','ArrowRight'].includes(event.key)){event.preventDefault();expanded.move(event.key==='ArrowLeft'?-1:1)}};

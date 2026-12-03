@@ -246,3 +246,34 @@ input:focus-visible, textarea:focus-visible, select:focus-visible {
 footer { background: #eaf1fa !important; border-top: 1px solid var(--line); }
 .rph-property-card .rph-property-actions { flex-direction: row; }
 .rph-property-card .rph-property-actions > .rph-button { width: auto; }
+
+/* Centre the gallery in the visible viewport. */
+.rph-photo-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(96vw, 1100px);
+  height: fit-content;
+  max-height: 92dvh;
+}
+.rph-photo-dialog .rph-photo-surface > img:first-child {
+  width: 100%;
+  height: auto;
+  max-height: 85dvh;
+  margin: 0 auto;
+  object-fit: contain;
+  object-position: center;
+}
+.rph-photo-close {
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+.rph-photo-close svg { display: block; width: 22px; height: 22px; }
+@media (max-width: 600px) {
+  .rph-property-card .rph-photo-surface > img:first-child,
+  #property-detail .rph-property-card .rph-photo-surface > img:first-child {
+    height: clamp(220px, 75vw, 420px);
+    object-position: center;
+  }
+}
