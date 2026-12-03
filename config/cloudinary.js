@@ -16,21 +16,30 @@ export async function uploadPhoto(bytes){
  watermarkUpload??=cloudinary.uploader.upload(
   fileURLToPath(new URL('../public/Images/realpro-watermark.png',import.meta.url)),
   {resource_type:'image',public_id:watermarkId,overwrite:false}
- ).catch(()=>{watermarkUpload=null;throw Object.assign(new Error('Could not prepare the listing watermark.'),{status:502})});
- await watermarkUpload;
+ ).catch(error=>{
+  watermarkUpload=null;
+  console.warn('Cloudinary watermark setup failed', Number(error?.http_code)||'unknown status');
+  return null;
+ });
+ const watermark=await watermarkUpload;
  const result=await new Promise((resolve,reject)=>{
   const stream=cloudinary.uploader.upload_stream({resource_type:'image',public_id:'realprohomesng/properties/'+randomUUID(),overwrite:false,allowed_formats:['jpg','jpeg','png','webp']},(error,value)=>error?reject(error):resolve(value));
   stream.end(bytes);
- }).catch(()=>{throw Object.assign(new Error('Could not upload property photo. Check Cloudinary configuration and try again.'),{status:502})});
+ }).catch(error=>{
+  const code=Number(error?.http_code)||0;
+  console.warn('Cloudinary listing photo upload failed',code||'unknown status');
+  const message=code===401||code===403?'Photo storage rejected its credentials or permissions. Contact the website administrator.':code===400||code===415?'Photo storage rejected this image. Try another JPG, PNG or WebP file.':'Photo storage is temporarily unavailable. Try again shortly.';
+  throw Object.assign(new Error(message),{status:502,publicMessage:message});
+ });
  const link=new URL(result.secure_url);
  if(link.protocol!=='https:')throw Error('Invalid image delivery URL');
- const image=cloudinary.url(result.public_id,{
+ const image=watermark?cloudinary.url(result.public_id,{
   secure:true,version:result.version,format:result.format,
   transformation:[
    {overlay:watermarkId.replaceAll('/',':'),width:0.28,flags:'relative',crop:'scale',opacity:62},
    {flags:'layer_apply',gravity:'center'}
   ]
- });
+ }):link.href;
  return {image,cloudinary_id:result.public_id};
 }
 export async function removePhoto(id){

@@ -191,6 +191,6 @@ app.use('/api', (req, res, next) => {
  app.use('/api',(req,res)=>res.status(404).json({error:'Not found'}));
  app.use(express.static(root,{dotfiles:'ignore'}));
  app.use((req,res)=>res.status(404).send('Not found'));
- app.use((e,req,res,next)=>{if(res.headersSent)return next(e);const status=Number.isInteger(e.status)&&e.status>=400&&e.status<600?e.status:500;res.status(status).json({error:status===413?'Request too large':status>=500&&status!==503?'Unexpected server error':e.type==='entity.parse.failed'?'Invalid JSON':e.message})});
+ app.use((e,req,res,next)=>{if(res.headersSent)return next(e);const status=Number.isInteger(e.status)&&e.status>=400&&e.status<600?e.status:500;if(status>=500)console.error('Request failed',req.method,req.route?.path||'unmatched',status,e.name,e.code||'');res.status(status).json({error:e.publicMessage|| (status===413?'Request too large':status>=500&&status!==503?'Unexpected server error':e.type==='entity.parse.failed'?'Invalid JSON':e.message)})});
  return app;
 }
