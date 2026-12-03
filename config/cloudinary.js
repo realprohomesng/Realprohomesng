@@ -1,5 +1,9 @@
 import {v2 as cloudinary} from 'cloudinary';
 import {randomUUID} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
+
+const watermarkId='realprohomesng/watermarks/company-white-v2';
+let watermarkUpload;
 
 export function configureCloudinary(){
  const {CLOUDINARY_CLOUD_NAME:cloud_name,CLOUDINARY_API_KEY:api_key,CLOUDINARY_API_SECRET:api_secret}=process.env;
@@ -9,13 +13,25 @@ export function configureCloudinary(){
 }
 export async function uploadPhoto(bytes){
  if(!configureCloudinary())throw Object.assign(new Error('Configure Cloudinary credentials in .env before uploading photos.'),{status:503});
+ watermarkUpload??=cloudinary.uploader.upload(
+  fileURLToPath(new URL('../public/Images/realpro-watermark.png',import.meta.url)),
+  {resource_type:'image',public_id:watermarkId,overwrite:false}
+ ).catch(()=>{watermarkUpload=null;throw Object.assign(new Error('Could not prepare the listing watermark.'),{status:502})});
+ await watermarkUpload;
  const result=await new Promise((resolve,reject)=>{
   const stream=cloudinary.uploader.upload_stream({resource_type:'image',public_id:'realprohomesng/properties/'+randomUUID(),overwrite:false,allowed_formats:['jpg','jpeg','png','webp']},(error,value)=>error?reject(error):resolve(value));
   stream.end(bytes);
  }).catch(()=>{throw Object.assign(new Error('Could not upload property photo. Check Cloudinary configuration and try again.'),{status:502})});
  const link=new URL(result.secure_url);
  if(link.protocol!=='https:')throw Error('Invalid image delivery URL');
- return {image:link.href,cloudinary_id:result.public_id};
+ const image=cloudinary.url(result.public_id,{
+  secure:true,version:result.version,format:result.format,
+  transformation:[
+   {overlay:watermarkId.replaceAll('/',':'),width:0.28,flags:'relative',crop:'scale',opacity:62},
+   {flags:'layer_apply',gravity:'center'}
+  ]
+ });
+ return {image,cloudinary_id:result.public_id};
 }
 export async function removePhoto(id){
  if(typeof id!=='string'||!id.startsWith('realprohomesng/properties/'))return;

@@ -29,6 +29,16 @@ class Collection{
  async findOne(q,opts){const row=[...this.rows.values()].find(x=>this.matches(x,q));if(!row)return null;if(opts?.projection)return {purpose:row.purpose,amount:row.amount,status:row.status};return {...row}}
  async insertOne(row){if(this.rows.has(row._id))throw Object.assign(Error('duplicate'),{code:11000});this.rows.set(row._id,{...row})}
  async updateOne(q,change){const row=[...this.rows.values()].find(x=>this.matches(x,q));if(!row)return {matchedCount:0,modifiedCount:0};Object.assign(row,change.$set);for(const k of Object.keys(change.$unset||{}))delete row[k];for(const [k,v] of Object.entries(change.$max||{}))if(!row[k]||row[k]<v)row[k]=v;return {matchedCount:1,modifiedCount:1}}
+ async updateMany(q,change){for(const row of this.rows.values())if(this.matches(row,q))await this.updateOne({_id:row._id},change)}
+ async findOneAndUpdate(q,change){
+  const row=await this.findOne(q);
+  if(!row)return null;
+  if(Array.isArray(change)){
+   const day=change[0].$set.viewDay;
+   await this.updateOne(q,{$set:{viewDay:day,views:(row.views||0)+1,dayViews:(row.viewDay===day?row.dayViews:0)+1}});
+  }else if(change.$inc)await this.updateOne(q,{$set:{likes:(row.likes||0)+change.$inc.likes}});
+  return this.findOne(q);
+ }
  async findOneAndDelete(q){const row=[...this.rows.values()].find(x=>this.matches(x,q));if(row)this.rows.delete(row._id);return row}
 }
 test('Express API preserves publishing, inquiries and invoice workflow',async t=>{
@@ -51,6 +61,21 @@ test('Express API preserves publishing, inquiries and invoice workflow',async t=
  const image=await readFile('public/Images/realpro-brand.png');
  const payload={title:'New Duplex',location:'Lekki',price:95000000,description:'Four bedrooms',status:'Available',photo:'data:image/png;base64,'+image.toString('base64')};
  const [status,created]=await api('admin/property',payload);assert.equal(status,200);assert.deepEqual(bytesReceived,image);
+ const photos=Array.from({length:20},()=>payload.photo);
+ const [,gallery]=await api('admin/property',{...payload,photos,status:'For Rent'});
+ assert.ok(gallery.id);
+ const [,detail]=await api('property/'+gallery.id);
+ assert.equal(detail.images.length,20);
+ assert.equal(detail.status,'For Rent');
+ assert.equal((await api('admin/property',{...payload,photos:[...photos,payload.photo]}))[0],400);
+ assert.deepEqual((await api('property/'+gallery.id+'/view',{}))[1],{views:1,todayViews:1,likes:0});
+ assert.equal((await api('property/'+gallery.id+'/like',{}))[1].likes,1);
+ assert.equal((await api('property/'+gallery.id+'/report',{message:'Wrong location'}))[0],200);
+ const reports=(await api('admin/inquiries'))[1];
+ assert.ok(reports.some(report=>report.kind==='listing-report'&&report.message.includes('Wrong location')));
+ await db.collection('inquiries').findOneAndDelete({_id:reports[0].id});
+ await api('admin/property',{id:gallery.id},'DELETE');
+ removed.length=0;
  const [,published]=await api('properties');assert.equal(published[0].id,created.id);assert.equal(published[0].description,'Four bedrooms');assert.match(published[0].image,/cloudinary\.com/);assert.equal(published[0].cloudinary_id,undefined);
  const preview=await fetch(base+'/property-share/'+created.id);assert.equal(preview.status,200);assert.match(await preview.text(),/property="og:image" content="https:\/\/res\.cloudinary\.com\/example\/image\/upload\/demo\.png"/);
  delete process.env.COMPANY_WHATSAPP_NUMBER;assert.equal((await api('properties?page=1'))[1].items[0].whatsapp,'2348149113567');
@@ -82,7 +107,7 @@ test('Express API preserves publishing, inquiries and invoice workflow',async t=
  assert.equal((await api('agent/dashboard'))[1].properties.length,2);
  assert.equal((await api('properties'))[1].find(p=>p.id===one.id).ownerId,undefined);
  assert.equal((await api('agent/property',{...payload,id:one.id,photo:undefined,status:'Sold'}))[0],200);
- assert.equal((await api('agent/subscribe',{}))[0],503);
+ assert.equal((await api('agent/subscribe',{plan:'20',months:2}))[0],503);
  assert.equal((await register('other@example.com','landlord'))[0],200);
  assert.equal((await api('agent/dashboard'))[1].properties.length,0);
  assert.equal((await api('agent/property',{...payload,id:one.id}))[0],404);
@@ -90,14 +115,14 @@ test('Express API preserves publishing, inquiries and invoice workflow',async t=
  assert.equal((await api('account/login',{email:'partner@example.com',password:'strong-password'}))[0],200);
  assert.equal((await api('agent/property',{id:one.id},'DELETE'))[0],200);
  assert.equal((await api('agent/property',payload))[0],200);
- process.env.PREMIUM_PRICE_NGN='5000';process.env.FLW_SECRET_KEY='test-only';
- assert.equal((await api('agent/subscribe',{}))[0],200);assert.equal(checkout.amount,5000);
+ process.env.FLW_SECRET_KEY='test-only';
+ assert.equal((await api('agent/subscribe',{plan:'20',months:2}))[0],200);assert.equal(checkout.amount,19996);
  assert.equal((await api('agent/check-subscription',{id:checkout.tx_ref}))[1].status,'pending');
  verified=true;assert.equal((await api('agent/check-subscription',{id:checkout.tx_ref}))[1].status,'paid');
  const until=(await api('agent/dashboard'))[1].account.premiumUntil;
  assert.equal((await api('agent/check-subscription',{id:checkout.tx_ref}))[1].status,'paid');assert.equal((await api('agent/dashboard'))[1].account.premiumUntil,until);
  assert.equal((await api('agent/property',payload))[0],200);
- assert.equal((await api('agent/dashboard'))[1].account.unlimited,true);
+ assert.equal((await api('agent/dashboard'))[1].account.limit,20);
  await db.collection('accounts').updateOne({_id:'partner@example.com'},{$set:{premiumUntil:new Date(Date.now()-1000).toISOString()}});
  assert.equal((await api('agent/property',payload))[0],403);
  assert.equal((await register('staff@example.com','staff'))[0],200);

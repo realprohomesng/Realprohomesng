@@ -1,3 +1,4 @@
+import {listingPhotos} from './listing-photos.js';
 import express from 'express';
 import {existsSync} from 'node:fs';
 import {resolve} from 'node:path';
@@ -15,7 +16,7 @@ const money=v=>Number.isSafeInteger(v)&&v>0&&v<=1000000000;
 const now=()=>new Date().toISOString();
 const same=(a,b)=>timingSafeEqual(createHash('sha256').update(a).digest(),createHash('sha256').update(b).digest());
 function fail(message,status=400){throw Object.assign(new Error(message),{status})}
-function record({_id,cloudinary_id,ownerId,...fields}){return {id:String(_id),...fields}}
+function record({_id,cloudinary_id,photoIds,ownerId,...fields}){return {id:String(_id),...fields}}
 const escapeHtml=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function decodePhoto(value){
  if(typeof value!=='string')fail('Choose a property photo');
@@ -33,6 +34,7 @@ async function flw(path,options={}){
 }
 export function createApp(db,{upload=uploadPhoto,remove=removePhoto,paymentProvider=flw,notifyNewsletter=sendNewsletterNotification,notifyContact=sendContactNotification,resetEmail=sendPasswordReset}={}){
  const app=express(),properties=db.collection('properties'),inquiries=db.collection('inquiries'),invoices=db.collection('invoices');
+ const {uploadPhotos,removePhotos}=listingPhotos(upload,remove,decodePhoto,fail);
  const sessions=new Map(),attempts=new Map(),base=new URL(process.env.PUBLIC_BASE_URL||'http://localhost:3000'),secure=base.protocol==='https:';
  app.disable('x-powered-by');
  app.use((req,res,next)=>{res.set({'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY'});next()});
@@ -60,7 +62,7 @@ app.use('/api', (req, res, next) => {
  function token(req){const t=(req.headers.cookie||'').match(/(?:^|;\s*)rph_session=([a-f0-9]+)/)?.[1];return t&&sessions.get(t)>Date.now()?t:null}
  function requireAdmin(req,res,next){if(!token(req))return res.status(401).json({error:'Sign in required'});next()}
  function limit(req,key,max=20){const k=key+req.socket.remoteAddress,a=attempts.get(k)||{count:0,until:0};if(a.until<Date.now()){a.count=0;a.until=Date.now()+600000}if(++a.count>max)fail('Please try again later',429);attempts.set(k,a)}
- const json=express.json({limit:'30kb'}),photoJson=express.json({limit:'8mb'});
+ const json=express.json({limit:'30kb'}),photoJson=express.json({limit:'136mb'});
  const data=req=>{if(!req.is('application/json')||!req.body||typeof req.body!=='object'||Array.isArray(req.body))fail('JSON required',415);return req.body};
  const list=async collection=>(await collection.find({}).sort({created:-1}).toArray()).map(record);
  app.get('/api/health',async(req,res)=>{await db.command({ping:1});res.json({ok:true})});
@@ -70,7 +72,7 @@ app.use('/api', (req, res, next) => {
   if(!p)return res.status(404).send('Property not found');
   let photo;try{photo=new URL(p.image,base);if(!['https:','http:'].includes(photo.protocol))throw Error()}catch{return res.status(404).send('Property photo unavailable')}
   const title=escapeHtml(p.title),description=escapeHtml(`${p.location} · ${new Intl.NumberFormat('en-NG',{style:'currency',currency:'NGN'}).format(p.price)}`),image=escapeHtml(photo.href),url=escapeHtml(new URL('/property-share/'+encodeURIComponent(p._id),base).href);
-  res.set('Cache-Control','public, max-age=300').type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} | RealProHomesNG</title><meta property="og:type" content="website"><meta property="og:title" content="${title}"><meta property="og:description" content="${description}"><meta property="og:image" content="${image}"><meta property="og:url" content="${url}"><meta property="og:site_name" content="RealProHomesNG"><link rel="stylesheet" href="/modern.css"></head><body><main class="rph-wrap"><article class="rph-card rph-property-card"><img src="${image}" alt="${title}" style="max-width:100%;height:auto"><h1>${title}</h1><p>${description}</p><p>${escapeHtml(p.description)}</p><a class="rph-button" href="/property-listing.html">Browse properties</a></article></main></body></html>`);
+  res.set('Cache-Control','public, max-age=300').type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} | RealProHomesNG</title><meta property="og:type" content="website"><meta property="og:title" content="${title}"><meta property="og:description" content="${description}"><meta property="og:image" content="${image}"><meta property="og:url" content="${url}"><meta property="og:site_name" content="RealProHomesNG"><link rel="icon" href="/Images/favicon.png"><link rel="stylesheet" href="/modern.css"></head><body><header class="rph-top"><a href="/"><img src="/Images/realpro-brand.png" alt="Realprohomesng"></a><a href="/property-listing.html">Browse properties</a></header><main class="rph-wrap"><div id="property-detail" data-id="${escapeHtml(p._id)}"></div></main><script src="/js/site.js" defer></script></body></html>`);
  });
  app.post('/api/login',json,async(req,res)=>{
   limit(req,'login',8);const b=data(req),password=process.env.ADMIN_PASSWORD||'';
@@ -80,10 +82,36 @@ app.use('/api', (req, res, next) => {
   res.cookie('rph_session',t,{httpOnly:true,sameSite:'strict',secure,maxAge:28800000,path:'/'}).json({ok:true});
  });
  app.post('/api/logout',json,(req,res)=>{sessions.delete(token(req));res.clearCookie('rph_session',{httpOnly:true,sameSite:'strict',secure,path:'/'}).json({ok:true})});
- app.get('/api/properties',async(req,res)=>{
+ const lagosDay=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Africa/Lagos'}).format(new Date());
+ const publicProperty=({viewDay,dayViews,premiumUntil,...p})=>{
   const configured=String(process.env.COMPANY_WHATSAPP_NUMBER||'').trim().replace(/^\+/,'');
   const whatsapp=/^[1-9][0-9]{7,14}$/.test(configured)?configured:'2348149113567';
-  const publicProperty=p=>({...p,whatsapp});
+  return {...p,whatsapp,watermarked:(p.images||[p.image]).filter(url=>typeof url==='string'&&/l_realprohomesng:watermarks:company-white-v[12]/.test(url)),todayViews:viewDay===lagosDay()?dayViews:0,premium:Date.parse(premiumUntil)>Date.now()};
+ };
+ app.get('/api/property/:id',async(req,res)=>{
+  const p=await properties.findOne({_id:clean(req.params.id)});
+  if(!p)fail('Property not found',404);
+  res.json(publicProperty(record(p)));
+ });
+ app.post('/api/property/:id/:action',json,async(req,res)=>{
+  const id=clean(req.params.id),action=req.params.action,b=data(req);
+  if(!['view','like','report'].includes(action))fail('Unknown action',404);
+  limit(req,'listing-'+action+id,action==='report'?5:60);
+  if(action==='report'){
+   const message=clean(b.message,1000),p=await properties.findOne({_id:id});
+   if(!p)fail('Property not found',404);
+   if(!message)fail('Describe the issue.');
+   await inquiries.insertOne({_id:randomUUID(),kind:'listing-report',name:'Website visitor',email:'',phone:'',message:p.title+' ('+id+'): '+message,status:'new',created:now()});
+   return res.json({ok:true});
+  }
+  const day=lagosDay();
+  const increment=field=>({$add:[{$ifNull:['$'+field,0]},1]});
+  const update=action==='like'?{$inc:{likes:1}}:[{$set:{views:increment('views'),viewDay:day,dayViews:{$cond:[{$eq:['$viewDay',day]},increment('dayViews'),1]}}}];
+  const p=await properties.findOneAndUpdate({_id:id},update,{returnDocument:'after'});
+  if(!p)fail('Property not found',404);
+  res.json({views:p.views||0,todayViews:p.viewDay===day?p.dayViews:0,likes:p.likes||0});
+ });
+ app.get('/api/properties',async(req,res)=>{
   // Preserve the existing unpaginated response for other clients.
   if(req.query.page===undefined)return res.json((await list(properties)).map(publicProperty));
   const pageSize=9,total=await properties.countDocuments({});
@@ -136,22 +164,22 @@ app.use('/api', (req, res, next) => {
  });
  app.post('/api/check-payment',json,async(req,res)=>{limit(req,'verify');const i=await invoices.findOne({_id:clean(data(req).id)});if(!i)fail('Invoice not found',404);res.json({status:await verify(i)})});
  app.use('/api/admin',requireAdmin);
- mountAccounts(app,db,{json,photoJson,data,clean,email,money,now,fail,limit,base,secure,upload,remove,decodePhoto,flw:paymentProvider,record,resetEmail});
+ mountAccounts(app,db,{json,photoJson,data,clean,email,money,now,fail,limit,base,secure,uploadPhotos,removePhotos,flw:paymentProvider,record,resetEmail});
  app.get('/api/admin/dashboard',async(req,res)=>{const [p,q,i]=await Promise.all([list(properties),list(inquiries),list(invoices)]);res.json({properties:p,inquiries:q,invoices:i})});
  app.get('/api/admin/inquiries',async(req,res)=>res.json(await list(inquiries)));
  app.post('/api/admin/property',photoJson,async(req,res)=>{
   const b=data(req),title=clean(b.title),location=clean(b.location),price=Number(b.price),status=clean(b.status),description=clean(b.description,3000);
-  if(!title||!location||!money(price)||!['Available','Sold','Reserved'].includes(status))fail('Check the property title, location, price and status');
+  if(!title||!location||!money(price)||!['For Sale','For Rent','Sold','Available','Reserved'].includes(status))fail('Check the property title, location, price and status');
   const requested=clean(b.id),previous=requested?await properties.findOne({_id:requested}):null;if(requested&&!previous)fail('Property not found',404);
   const id=previous?._id||randomUUID(),existingImage=previous?.image||clean(b.image,500);
-  if(!b.photo&&!previous&&(!/^Images\/[^/]+\.(jpeg|jpg|png|webp|jfif)$/i.test(existingImage)||!existsSync(resolve(root,existingImage))))fail('Choose a property photo');
-  const uploaded=b.photo?await upload(decodePhoto(b.photo)):null;
-  const fields={title,location,price,status,description,image:uploaded?.image||existingImage,cloudinary_id:uploaded?.cloudinary_id||previous?.cloudinary_id||null,updated:now()};
+  if(!b.photo&&!b.photos?.length&&!previous&&(!/^Images\/[^/]+\.(jpeg|jpg|png|webp|jfif)$/i.test(existingImage)||!existsSync(resolve(root,existingImage))))fail('Choose a property photo');
+  const uploaded=await uploadPhotos(b);
+  const fields={title,location,price,status,description,image:existingImage,...uploaded,updated:now()};
   try{if(previous){const result=await properties.updateOne({_id:id,updated:previous.updated??{$exists:false}},{$set:fields});if(!result.matchedCount)fail('Listing changed. Refresh and try again.',409)}else await properties.insertOne({_id:id,...fields,created:now()})}
-  catch(e){if(uploaded)await remove(uploaded.cloudinary_id);throw e}
-  if(uploaded&&previous?.cloudinary_id)await remove(previous.cloudinary_id);res.json({ok:true,id});
+  catch(e){if(uploaded)await removePhotos(uploaded);throw e}
+  if(uploaded)await removePhotos(previous);res.json({ok:true,id});
  });
- app.delete('/api/admin/property',json,async(req,res)=>{const removed=await properties.findOneAndDelete({_id:clean(data(req).id)});if(removed?.cloudinary_id)await remove(removed.cloudinary_id);res.json({ok:true})});
+ app.delete('/api/admin/property',json,async(req,res)=>{const removed=await properties.findOneAndDelete({_id:clean(data(req).id)});await removePhotos(removed);res.json({ok:true})});
  app.post('/api/admin/inquiry',json,async(req,res)=>{await inquiries.updateOne({_id:clean(data(req).id)},{$set:{status:'reviewed'}});res.json({ok:true})});
  app.post('/api/admin/newsletter-notify',json,async(req,res)=>{limit(req,'newsletter-retry',20);const signup=await inquiries.findOne({_id:clean(data(req).id),kind:'newsletter'});if(!signup)fail('Newsletter signup not found',404);if(signup.notificationStatus==='sent')return res.json({status:'sent'});res.json({status:await notifySignup(signup)})});
  app.post('/api/admin/contact-notify',json,async(req,res)=>{limit(req,'contact-retry',20);const inquiry=await inquiries.findOne({_id:clean(data(req).id),kind:'contact'});if(!inquiry)fail('Contact enquiry not found',404);if(inquiry.notificationStatus==='sent')return res.json({status:'sent'});res.json({status:await notifySignup(inquiry)})});

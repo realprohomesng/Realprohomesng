@@ -5,13 +5,15 @@ const derive=promisify(scrypt);
 const roles=['staff','landlord','company','independent'];
 const DAY=86400000;
 export function mountAccounts(app,db,h){
- const {json,photoJson,data,clean,email,money,now,fail,limit,base,secure,upload,remove,decodePhoto,flw,record,resetEmail}=h;
+ const {json,photoJson,data,clean,email,money,now,fail,limit,base,secure,uploadPhotos,removePhotos,flw,record,resetEmail}=h;
  const users=db.collection('accounts'),properties=db.collection('properties'),payments=db.collection('subscriptions');
  const sessions=new Map(),cookieOptions={httpOnly:true,sameSite:'lax',secure,path:'/'};
- const price=()=>Number(process.env.PREMIUM_PRICE_NGN||0);
- const days=()=>{const n=Number(process.env.PREMIUM_DURATION_DAYS||30);return Number.isSafeInteger(n)&&n>0&&n<=365?n:30};
- const active=u=>u.role==='staff'?u.approved===true:Date.parse(u.premiumUntil)>Date.now();
- const info=u=>({id:u._id,name:u.name,email:u._id,role:u.role,approved:u.approved,suspended:u.suspended===true,created:u.created||null,premiumUntil:u.premiumUntil||null,unlimited:active(u),limit:active(u)?null:u.role==='staff'?0:2});
+ const unlimitedPrice=Number(process.env.PREMIUM_UNLIMITED_PRICE_NGN);
+ const plans=[{id:'20',limit:20,price:9998},{id:'50',limit:50,price:19998},{id:'100',limit:100,price:38000},{id:'200',limit:200,price:75000},{id:'unlimited',limit:null,price:money(unlimitedPrice)?unlimitedPrice:null}];
+ const premium=u=>u.role!=='staff'&&Date.parse(u.premiumUntil)>Date.now();
+ const active=u=>u.role==='staff'?u.approved===true:premium(u);
+ const quota=u=>u.role==='staff'?(active(u)?null:0):premium(u)?u.premiumLimit??null:2;
+ const info=u=>({id:u._id,name:u.name,email:u._id,role:u.role,approved:u.approved,suspended:u.suspended===true,created:u.created||null,premiumUntil:u.premiumUntil||null,premium:premium(u),unlimited:quota(u)===null,limit:quota(u)});
  const checkSuspended=u=>{if(u.suspended===true)fail('Your account has been suspended. Contact RealProHomesNG for assistance.',403)};
  const sessionToken=req=>(req.headers.cookie||'').match(/(?:^|;\s*)rph_agent=([a-f0-9]{64})(?:;|$)/)?.[1];
  function signIn(u,res){const t=randomBytes(32).toString('hex');sessions.set(t,{id:u._id,version:u.passwordVersion||null,expires:Date.now()+8*3600000});res.cookie('rph_agent',t,{...cookieOptions,maxAge:8*3600000}).json({account:info(u)})}
@@ -70,30 +72,37 @@ export function mountAccounts(app,db,h){
  app.get('/api/agent/dashboard',async(req,res)=>{
   const u=req.account,items=(await properties.find({ownerId:u._id}).sort({created:-1}).toArray()).map(record);
   const pending=(await payments.find({ownerId:u._id,status:'pending'}).sort({created:-1}).limit(1).toArray())[0];
-  res.json({account:info(u),properties:items,premium:{price:money(price())?price():null,days:days(),configured:money(price())&&!!process.env.FLW_SECRET_KEY,pending:pending?{id:pending._id,link:pending.link||null}:null}});
+  res.json({account:info(u),properties:items,premium:{plans,configured:!!process.env.FLW_SECRET_KEY,pending:pending?{id:pending._id,link:pending.link||null}:null}});
  });
  app.post('/api/agent/property',photoJson,async(req,res)=>{
   const b=data(req),ownerId=req.account._id,id=clean(b.id)||randomUUID(),title=clean(b.title),location=clean(b.location),price=Number(b.price),status=clean(b.status),description=clean(b.description,3000);
-  if(!title||!location||!money(price)||!['Available','Sold','Reserved'].includes(status))fail('Check the property title, location, price and status');
+  if(!title||!location||!money(price)||!['For Sale','For Rent','Sold','Available','Reserved'].includes(status))fail('Check the property title, location, price and status');
   const previous=b.id?await properties.findOne({_id:id,ownerId}):null;if(b.id&&!previous)fail('Property not found',404);
   if(req.account.role==='staff'&&!active(req.account))fail('Awaiting administrator approval',403);
-  if(!previous&&!b.photo)fail('Choose a property photo');
-  if(!previous&&!active(req.account)&&await properties.countDocuments({ownerId})>=2)fail('Free plan allows only 2 properties. Upgrade to Premium.',403);
-  const uploaded=b.photo?await upload(decodePhoto(b.photo)):null;
-  const fields={title,location,price,status,description,image:uploaded?.image||previous.image,cloudinary_id:uploaded?.cloudinary_id||previous?.cloudinary_id||null,updated:now()};
+  if(!previous&&!b.photo&&!b.photos?.length)fail('Choose a property photo');
+  if(!previous&&quota(req.account)!==null&&await properties.countDocuments({ownerId})>=quota(req.account))fail('You have reached your listing limit. Choose a higher plan to publish more.',403);
+  const uploaded=await uploadPhotos(b);
+  const fields={title,location,price,status,description,image:previous?.image,...uploaded,updated:now()};
   try{await locked(ownerId,async u=>{
    checkSuspended(u);
    if(u.role==='staff'&&!active(u))fail('Awaiting administrator approval',403);
    if(previous){const result=await properties.updateOne({_id:id,ownerId,updated:previous.updated??{$exists:false}},{$set:fields});if(!result.matchedCount)fail('Listing changed. Refresh and try again.',409)}
-   else{if(!active(u)&&await properties.countDocuments({ownerId})>=2)fail('Free plan allows only 2 properties. Upgrade to Premium.',403);await properties.insertOne({_id:id,ownerId,...fields,created:now()})}
-  })}catch(e){if(uploaded)await remove(uploaded.cloudinary_id);throw e}
-  if(uploaded&&previous?.cloudinary_id)await remove(previous.cloudinary_id);res.json({ok:true,id});
+   else{if(quota(u)!==null&&await properties.countDocuments({ownerId})>=quota(u))fail('You have reached your listing limit. Choose a higher plan to publish more.',403);await properties.insertOne({_id:id,ownerId,...fields,premiumUntil:premium(u)?u.premiumUntil:null,created:now()})}
+  })}catch(e){if(uploaded)await removePhotos(uploaded);throw e}
+  if(uploaded)await removePhotos(previous);res.json({ok:true,id});
  });
- app.delete('/api/agent/property',json,async(req,res)=>{const item=await properties.findOneAndDelete({_id:clean(data(req).id),ownerId:req.account._id});if(!item)fail('Property not found',404);if(item.cloudinary_id)await remove(item.cloudinary_id);res.json({ok:true})});
+ app.delete('/api/agent/property',json,async(req,res)=>{const item=await properties.findOneAndDelete({_id:clean(data(req).id),ownerId:req.account._id});if(!item)fail('Property not found',404);await removePhotos(item);res.json({ok:true})});
  app.post('/api/agent/subscribe',json,async(req,res)=>{
-  limit(req,'subscribe',10);const u=req.account,amount=price();if(u.role==='staff'||active(u))fail('Your account does not need a new subscription');if(!money(amount)||!process.env.FLW_SECRET_KEY)fail('Premium payments are not configured. Contact our office.',503);
-  const pending=(await payments.find({ownerId:u._id,status:'pending'}).sort({created:-1}).limit(1).toArray())[0];if(pending?.link&&Date.parse(pending.created)>Date.now()-DAY)return res.json({link:pending.link});
-  const id='RPH-PREMIUM-'+randomUUID();await payments.insertOne({_id:id,ownerId:u._id,amount,days:days(),status:'pending',created:now()});
+  limit(req,'subscribe',10);
+  const u=req.account,b=data(req),plan=plans.find(item=>item.id===b.plan),months=Number(b.months);
+  if(u.role==='staff'||!plan||![1,2,3].includes(months))fail('Choose a listing plan and subscription length.');
+  if(!plan.price||!process.env.FLW_SECRET_KEY)fail('This plan is not available for checkout.',503);
+  if(premium(u)&&(plan.limit??Infinity)<(quota(u)??Infinity))fail('Choose your current plan or a higher plan while Premium is active.');
+  const amount=plan.price*months;
+  const pending=(await payments.find({ownerId:u._id,plan:plan.id,months,status:'pending'}).sort({created:-1}).limit(1).toArray())[0];
+  if(pending?.link&&Date.parse(pending.created)>Date.now()-DAY)return res.json({link:pending.link});
+  const id='RPH-PREMIUM-'+randomUUID();
+  await payments.insertOne({_id:id,ownerId:u._id,amount,plan:plan.id,months,limit:plan.limit,status:'pending',created:now()});
   const result=await flw('payments',{method:'POST',body:JSON.stringify({tx_ref:id,amount,currency:'NGN',redirect_url:new URL('/agent-dashboard.html?subscription='+encodeURIComponent(id),base).href,customer:{email:u._id,name:u.name},customizations:{title:'RealProHomesNG Premium',description:'Property listing subscription'}})});
   const link=new URL(result.link);if(link.protocol!=='https:'||!['checkout.flutterwave.com','flutterwave.com'].includes(link.hostname))fail('Invalid checkout response',502);
   await payments.updateOne({_id:id},{$set:{link:link.href}});res.json({link:link.href});
@@ -103,10 +112,31 @@ export function mountAccounts(app,db,h){
   if(p.status!=='paid'){
    const result=await flw('transactions/verify_by_reference?tx_ref='+encodeURIComponent(id));
    if(result.status!=='successful'||result.tx_ref!==id||result.currency!=='NGN'||Number(result.amount)!==p.amount||!result.id)return res.json({status:'pending'});
-   const paidAt=Date.parse(result.created_at);const expires=new Date((Number.isFinite(paidAt)?Math.min(paidAt,Date.now()):Date.now())+p.days*DAY).toISOString();
-   await payments.updateOne({_id:id,status:'pending'},{$set:{status:'paid',expires,transactionId:String(result.id)}});
+   const paidAt=Date.parse(result.created_at);
+   const verifiedAt=new Date(Number.isFinite(paidAt)?Math.min(paidAt,Date.now()):Date.now()).toISOString();
+   await payments.updateOne({_id:id,status:'pending'},{$set:{status:'paid',verifiedAt,transactionId:String(result.id)}});
   }
-  const paid=await payments.findOne({_id:id});await users.updateOne({_id:req.account._id},{$max:{premiumUntil:paid.expires}});res.json({status:'paid'});
+  const paid=await payments.findOne({_id:id});
+  await locked(req.account._id,async u=>{
+   const applied=u.appliedPremiumPayments||[];
+   if(applied.includes(id))return;
+   const currentLimit=premium(u)?quota(u):0;
+   const paidLimit=paid.limit??null;
+   if((paidLimit??Infinity)<(currentLimit??Infinity))fail('This payment is for a lower tier than your current plan. Contact support for help.',409);
+   const renewal=premium(u)&&currentLimit===paidLimit;
+   const end=new Date(renewal?u.premiumUntil:paid.verifiedAt||paid.created);
+   if(paid.months){
+    const day=end.getUTCDate();
+    end.setUTCDate(1);
+    end.setUTCMonth(end.getUTCMonth()+paid.months);
+    const last=new Date(Date.UTC(end.getUTCFullYear(),end.getUTCMonth()+1,0)).getUTCDate();
+    end.setUTCDate(Math.min(day,last));
+   }else end.setTime(+end+paid.days*DAY);
+   const premiumUntil=paid.expires||end.toISOString();
+   if(Date.parse(premiumUntil)<=Date.now())fail('This subscription has expired.',409);
+   await properties.updateMany({ownerId:u._id,premiumUntil:{$gt:now()}},{$set:{premiumUntil}});
+   await users.updateOne({_id:u._id},{$set:{premiumUntil,premiumLimit:paidLimit,appliedPremiumPayments:[...applied,id]}});
+  });res.json({status:'paid'});
  });
  // Only the existing administrator can approve staff. Public registrations never grant staff privileges automatically.
  app.get('/api/admin/accounts',async(req,res)=>{res.json((await users.find({}).sort({created:-1}).toArray()).map(info))});

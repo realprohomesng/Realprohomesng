@@ -7,14 +7,40 @@ const labels={staff:'RealProHomesNG agent',landlord:'Landlord',company:'Real est
 function button(label,action){const b=el('button',label,'rph-button secondary');b.type='button';b.onclick=async()=>{b.disabled=true;try{await action()}catch(e){showMessage(notice,e.message,true)}finally{b.disabled=false}};return b}
 function reset(){form.reset();form.elements.id.value='';form.elements.photoFile.required=true;document.querySelector('#agent-form-title').textContent='Post a property';publish.textContent='Publish property';syncForm()}
 function syncForm(){if(!current)return;const a=current.account;publish.disabled=(a.role==='staff'&&!a.approved)||(!form.elements.id.value&&a.limit!==null&&current.properties.length>=a.limit)}
-async function refresh(){current=await api('agent/dashboard');const {account:a,properties,premium}=current;login.hidden=true;dashboard.hidden=false;logout.hidden=false;document.querySelector('#agent-name').textContent='Welcome, '+a.name;document.querySelector('#agent-role').textContent=labels[a.role];const metrics=document.querySelector('#agent-metrics');metrics.replaceChildren();for(const [label,value] of [['Properties posted',properties.length],['Available',properties.filter(x=>x.status==='Available').length],['Listing limit',a.unlimited?'Unlimited':a.limit]]){const c=el('div',undefined,'rph-card');c.append(el('p',label),el('h2',String(value)));metrics.append(c)}
-const title=document.querySelector('#plan-title'),desc=document.querySelector('#plan-description'),actions=document.querySelector('#plan-actions');actions.replaceChildren();if(a.role==='staff'){title.textContent=a.approved?'Company agent access':'Awaiting staff approval';desc.textContent=a.approved?'Unlimited property listings are included.':'Your company administrator must approve your account before you can publish.'}else if(a.unlimited){title.textContent='Premium active';desc.textContent='Unlimited listings until '+new Date(a.premiumUntil).toLocaleDateString('en-NG')+'.'}else{title.textContent='Free plan';desc.textContent='You can post up to two properties. '+(premium.configured?'Premium: '+cash(premium.price)+' for '+premium.days+' days, with unlimited listings.':'Premium payments are not yet available. Contact our office.');if(premium.configured)actions.append(button('Upgrade to Premium',async()=>{const r=await api('agent/subscribe',{});location.href=r.link}));if(premium.pending?.link)actions.append(link('Resume checkout',premium.pending.link));if(premium.pending)actions.append(button('Check payment',()=>check(premium.pending.id)))}
+async function refresh(){current=await api('agent/dashboard');const {account:a,properties,premium}=current;login.hidden=true;dashboard.hidden=false;logout.hidden=false;document.querySelector('#agent-name').textContent='Welcome, '+a.name;document.querySelector('#agent-role').textContent=labels[a.role];const metrics=document.querySelector('#agent-metrics');metrics.replaceChildren();for(const [label,value] of [['Properties posted',properties.length],['Available',properties.filter(x=>['Available','For Sale','For Rent'].includes(x.status)).length],['Listing limit',a.unlimited?'Unlimited':a.limit]]){const c=el('div',undefined,'rph-card');c.append(el('p',label),el('h2',String(value)));metrics.append(c)}
+const title=document.querySelector('#plan-title'),desc=document.querySelector('#plan-description'),actions=document.querySelector('#plan-actions');
+actions.replaceChildren();
+if(a.premium)document.querySelector('#agent-name').append(el('span','  👑','rph-crown'));
+if(a.role==='staff'){
+ title.textContent=a.approved?'Company agent access':'Awaiting staff approval';
+ desc.textContent=a.approved?'Unlimited property listings are included.':'Your company administrator must approve your account before you can publish.';
+}else{
+ title.textContent=a.premium?'Premium listing subscription':'Subscribe to Premium listings';
+ desc.textContent=a.premium?'Active through '+new Date(a.premiumUntil).toLocaleDateString('en-NG',{timeZone:'Africa/Lagos'})+'.':'The free plan includes two listings.';
+ const plan=el('select'),duration=el('select'),total=el('p');
+ const planLabel=el('label','Listing plan '),durationLabel=el('label','Duration ');
+ for(const p of premium.plans){
+  const option=el('option',(p.limit===null?'Unlimited':p.limit+' ads')+' · '+(p.price?cash(p.price)+' / month':'Contact us for pricing'));
+  option.value=p.id;
+  option.disabled=!p.price||(a.premium&&(p.limit??Infinity)<(a.limit??Infinity));
+  plan.append(option);
+ }
+ for(const n of [1,2,3]){const option=el('option',n+' '+(n===1?'month':'months'));option.value=n;duration.append(option)}
+ planLabel.append(plan);durationLabel.append(duration);
+ const checkout=button('Continue to payment',async()=>{const r=await api('agent/subscribe',{plan:plan.value,months:Number(duration.value)});location.href=r.link});
+ const updateTotal=()=>{const selected=premium.plans.find(p=>p.id===plan.value&&!plan.selectedOptions[0]?.disabled);total.textContent=selected?'Total '+cash(selected.price*Number(duration.value)):'Choose a plan with a published price.';checkout.disabled=!selected||!premium.configured};
+ plan.onchange=duration.onchange=updateTotal;
+ actions.append(planLabel,durationLabel,total,checkout);
+ if(!premium.configured)actions.append(el('p','Online checkout is currently unavailable.'));
+ if(premium.pending?.link)actions.append(link('Resume checkout',premium.pending.link));
+ if(premium.pending)actions.append(button('Check payment',()=>check(premium.pending.id)));
+}
 const target=document.querySelector('#agent-properties');target.replaceChildren();if(!properties.length)target.append(el('p','You have not posted any properties yet.'));for(const p of properties){const row=el('article',undefined,'agent-listing'),img=el('img'),details=el('div'),buttons=el('div',undefined,'agent-actions');img.src=p.image;img.alt=p.title;details.append(el('h3',p.title),el('p',p.location),el('p',cash(p.price)+' · '+p.status));buttons.append(button('Edit',async()=>{reset();for(const key of ['id','title','location','price','description','status'])form.elements[key].value=p[key]??'';form.elements.photoFile.required=false;document.querySelector('#agent-form-title').textContent='Edit property';publish.textContent='Save changes';syncForm();form.scrollIntoView({behavior:'smooth'})}),button('Delete',async()=>{if(!confirm('Delete this property from the public website?'))return;await api('agent/property',{id:p.id},'DELETE');reset();await refresh();showMessage(notice,'Property deleted.')}));details.append(buttons);row.append(img,details);target.append(row)}syncForm()}
 async function check(id){const r=await api('agent/check-subscription',{id});await refresh();showMessage(notice,r.status==='paid'?'Payment verified. Premium activated.':'Payment has not been verified yet. Try again after completing checkout.')}
 formSubmit(document.querySelector('#agent-login-form'),async d=>{try{await api('account/login',d);await refresh();await checkReturn()}catch(e){showMessage(notice,e.message,true)}});
 logout.onclick=async()=>{await api('account/logout',{});location.href='agent-dashboard.html'};
 document.querySelector('#agent-clear').onclick=reset;
-formSubmit(form,async d=>{try{const file=d.photoFile;delete d.photoFile;if(file?.size){if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>5*1024*1024)throw Error('Choose a JPG, PNG or WebP photo under 5 MB.');d.photo=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(file)})}await api('agent/property',d);reset();await refresh();showMessage(notice,'Property saved and published.')}catch(e){showMessage(notice,e.message,true)}finally{setTimeout(syncForm,0)}});
+formSubmit(form,async d=>{try{delete d.photoFile;d.photos=await readListingPhotos(form.elements.photoFile.files);await api('agent/property',d);reset();await refresh();showMessage(notice,'Property saved and published.')}catch(e){showMessage(notice,e.message,true)}finally{setTimeout(syncForm,0)}});
 async function checkReturn(){const id=new URLSearchParams(location.search).get('subscription');if(id){await check(id);history.replaceState(null,'',location.pathname)}}
 refresh().then(checkReturn).catch(e=>{if(e.message!=='Sign in required')showMessage(notice,e.message,true)});
 })();
