@@ -141,6 +141,17 @@ app.use('/api', (req, res, next) => {
  });
  app.get('/api/smartinvest/plans',(req,res)=>res.json(investmentPlans));
  app.post('/api/smartinvest/review',json,(req,res)=>{limit(req,'investment-review',30);const review=reviewInvestment(data(req));if(!review)fail('Choose a valid plan, amount at or above the plan minimum, and duration of 1–60 months.');res.json(review)});
+ app.post('/api/smartinvest/checkout',json,async(req,res)=>{
+  limit(req,'investment-checkout',10);
+  if(!process.env.FLW_SECRET_KEY)fail('SmartInvest checkout is currently unavailable.',503);
+  const input=data(req),selection=reviewInvestment(input),name=clean(input.name),address=clean(input.email).toLowerCase();
+  if(!selection||!name||!email(address))fail('Enter a valid investment selection, name and email.');
+  const id=randomUUID();
+  const purpose='SmartInvest '+selection.plan+' · '+selection.months+' month'+(selection.months===1?'':'s');
+  await invoices.insertOne({_id:id,kind:'smartinvest',plan:input.plan,months:selection.months,
+   purpose,name,email:address,amount:selection.amount,status:'unpaid',ref:null,created:now()});
+  res.status(201).json({id});
+ });
  app.get('/api/invoice',async(req,res)=>{
   const i=await invoices.findOne({_id:clean(req.query.id)},{projection:{_id:0,purpose:1,amount:1,status:1}});if(!i)fail('Invoice not found',404);res.json(i);
  });
@@ -158,7 +169,7 @@ app.use('/api', (req, res, next) => {
   const ref='RPH-'+randomUUID();
   const claimed=await invoices.updateOne({_id:i._id,status:'unpaid',ref:null},{$set:{ref}});
   if(!claimed.modifiedCount)fail('Checkout already initiated',409);
-  const result=await flw('payments',{method:'POST',body:JSON.stringify({tx_ref:ref,amount:i.amount,currency:'NGN',redirect_url:new URL('/pay.html?id='+i._id,base).href,customer:{email:i.email,name:i.name},customizations:{title:'RealProHomesNG',description:i.purpose}})});
+  const result=await flw('payments',{method:'POST',body:JSON.stringify({tx_ref:ref,amount:i.amount,currency:'NGN',redirect_url:new URL('/pay.html?id='+i._id,base).href,customer:{email:i.email,name:i.name},...(i.kind==='smartinvest'?{payment_options:'card'}:{}),customizations:{title:'RealProHomesNG',description:i.purpose}})});
   const link=new URL(result.link);if(link.protocol!=='https:'||!['checkout.flutterwave.com','flutterwave.com'].includes(link.hostname))fail('Invalid checkout response',502);
   res.json({link:link.href});
  });

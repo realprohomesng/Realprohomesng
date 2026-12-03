@@ -11,6 +11,20 @@
   formSubmit(form,async data=>{try{await api('smartinvest/review',data);checkout(data)}catch(e){showMessage(notice,e.message,true)}});
  }
  const result=document.getElementById('investment-review');if(result){const data={plan:params.get('plan'),amount:params.get('amount'),months:params.get('months')};api('smartinvest/review',data).then(r=>{document.getElementById('review-plan').textContent=r.plan;document.getElementById('review-months').textContent=r.months+' month'+(r.months===1?'':'s');document.getElementById('review-amount').textContent=cash(r.amount);document.getElementById('review-rate').textContent=r.monthlyRate+'% (hypothetical)';document.getElementById('change-selection').href='investment-plans.html?'+new URLSearchParams(data);showMessage(notice,'Selection confirmed. No payment has been taken.');result.hidden=false}).catch(e=>{showMessage(notice,e.message+' Choose a valid plan to continue.',true);notice.after(link('Choose a plan','investment-plans.html'))})}
+ const paymentForm=document.getElementById('investment-payment');
+ if(paymentForm)formSubmit(paymentForm,async customer=>{
+  try{
+   const selection={plan:params.get('plan'),amount:params.get('amount'),months:params.get('months')};
+   const {id}=await api('smartinvest/checkout',{...selection,...customer});
+   try{
+    const {link:checkoutUrl}=await api('pay',{id});
+    location.assign(checkoutUrl);
+   }catch(error){
+    showMessage(notice,error.message,true);
+    notice.append(document.createTextNode(' '),link('Open your payment record','pay.html?id='+encodeURIComponent(id),''));
+   }
+  }catch(error){showMessage(notice,error.message,true)}
+ });
  const calculator=document.getElementById('smartinvest-calculator');if(calculator){
   const output=document.getElementById('result'),plan=calculator.elements.plan,amount=calculator.elements.amount;let revision=0;
   const clear=()=>{revision++;output.replaceChildren()};plan.addEventListener('change',()=>{amount.min=minima[plan.value];amount.value=minima[plan.value];clear()});amount.addEventListener('input',clear);calculator.elements.months.addEventListener('input',clear);
